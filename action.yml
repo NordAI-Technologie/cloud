@@ -1,0 +1,133 @@
+# GitHub Action published at the root of the public repository
+# NordAI-Technologie/cloud by .github/workflows/cli-release.yml of the
+# monorepo (source: containers/cli/dist/). Brand values are filled in at
+# release time.
+name: "Squall deploy"
+description: "Deploy a container image to Squall and wait until the new version answers."
+author: NordAI
+branding:
+  icon: upload-cloud
+  color: blue
+
+inputs:
+  space:
+    description: "Space identifier."
+    required: true
+  service:
+    description: "Service name. Created with defaults if it does not exist."
+    required: true
+  image:
+    description: "Image to run, like ghcr.io/acme/api:${{ github.sha }}."
+    required: true
+  token:
+    description: "API token. Leave empty to use a trusted repository (needs permissions: id-token: write)."
+    required: false
+    default: ""
+  env:
+    description: "Variables to set, one NAME=value per line."
+    required: false
+    default: ""
+  secrets:
+    description: "Secrets to set, one NAME=value per line (pass them from ${{ secrets.* }})."
+    required: false
+    default: ""
+  port:
+    description: "Port the container listens on."
+    required: false
+    default: ""
+  size:
+    description: "brise, rafale or tempete."
+    required: false
+    default: ""
+  min-instances:
+    description: "Fewest instances; 0 sleeps when idle."
+    required: false
+    default: ""
+  max-instances:
+    description: "Most instances (1-10)."
+    required: false
+    default: ""
+  wait:
+    description: "Wait for the new version (true) or return once accepted (false)."
+    required: false
+    default: "true"
+  timeout:
+    description: "How long to wait, like 5m."
+    required: false
+    default: "5m"
+  version:
+    description: "CLI version to use; defaults to the one released with this action."
+    required: false
+    default: "v0.1.0"
+
+outputs:
+  url:
+    description: "URL of the service."
+    value: ${{ steps.deploy.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install the squall CLI
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}/${RUNNER_ARCH}" in
+          Linux/X64) t=linux_amd64 ;; Linux/ARM64) t=linux_arm64 ;;
+          macOS/X64) t=darwin_amd64 ;; macOS/ARM64) t=darwin_arm64 ;;
+          Windows/X64) t=windows_amd64.exe ;;
+          *) echo "::error::unsupported runner ${RUNNER_OS}/${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        base="https://github.com/NordAI-Technologie/cloud/releases/download/${VERSION}"
+        dir="${RUNNER_TEMP}/squall-cli"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 -o "$dir/squall_${t}" "$base/squall_${t}"
+        curl -fsSL --retry 3 -o "$dir/checksums.txt" "$base/checksums.txt"
+        sum=sha256sum; command -v sha256sum >/dev/null || sum="shasum -a 256"
+        (cd "$dir" && grep " squall_${t}\$" checksums.txt | $sum -c -)
+        bin="$dir/squall"; [[ $t == *.exe ]] && bin="$bin.exe"
+        mv "$dir/squall_${t}" "$bin" && chmod +x "$bin"
+        echo "$dir" >> "$GITHUB_PATH"
+
+    - name: Deploy
+      id: deploy
+      shell: bash
+      env:
+        SQUALL_TOKEN: ${{ inputs.token }}
+        SQUALL_SPACE: ${{ inputs.space }}
+        IN_SERVICE: ${{ inputs.service }}
+        IN_IMAGE: ${{ inputs.image }}
+        IN_ENV: ${{ inputs.env }}
+        IN_SECRETS: ${{ inputs.secrets }}
+        IN_PORT: ${{ inputs.port }}
+        IN_SIZE: ${{ inputs.size }}
+        IN_MIN: ${{ inputs.min-instances }}
+        IN_MAX: ${{ inputs.max-instances }}
+        IN_WAIT: ${{ inputs.wait }}
+        IN_TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        set -euo pipefail
+        args=(deploy "$IN_SERVICE" --image "$IN_IMAGE" --timeout "$IN_TIMEOUT")
+        while IFS= read -r l; do [[ -n "${l// }" ]] && args+=(--env "$l"); done <<< "$IN_ENV"
+        while IFS= read -r l; do
+          [[ -z "${l// }" ]] && continue
+          echo "::add-mask::${l#*=}"
+          v="${l#*=}"
+          if [[ "$v" == @* || "$v" == "-" ]]; then
+            # The CLI reads NAME=@file and NAME=- from a file or stdin: pass
+            # such a value literally through a file.
+            f=$(mktemp "${RUNNER_TEMP}/secret.XXXXXX"); printf '%s' "$v" > "$f"
+            l="${l%%=*}=@$f"
+          fi
+          args+=(--secret "$l")
+        done <<< "$IN_SECRETS"
+        [[ -n "$IN_PORT" ]] && args+=(--port "$IN_PORT")
+        [[ -n "$IN_SIZE" ]] && args+=(--size "$IN_SIZE")
+        [[ -n "$IN_MIN" ]] && args+=(--min-instances "$IN_MIN")
+        [[ -n "$IN_MAX" ]] && args+=(--max-instances "$IN_MAX")
+        [[ "$IN_WAIT" == "false" ]] && args+=(--no-wait)
+        squall "${args[@]}"
+        url=$(squall status "$IN_SERVICE" | awk '/^URL/ {print $2}')
+        echo "url=$url" >> "$GITHUB_OUTPUT"
