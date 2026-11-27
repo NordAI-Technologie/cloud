@@ -40,7 +40,7 @@ Or pass an API token: `token: ${{ secrets.SQUALL_TOKEN }}`.
 
 ```yaml
 deploy:
-  image: ghcr.io/nordai-technologie/cloud:v0.1.0
+  image: ghcr.io/nordai-technologie/cloud:v1.0.0
   id_tokens:
     SQUALL_ID_TOKEN:
       aud: https://api.nordai.cloud

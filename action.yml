@@ -58,7 +58,7 @@ inputs:
   version:
     description: "CLI version to use; defaults to the one released with this action."
     required: false
-    default: "v0.1.0"
+    default: "v1.0.0"
 
 outputs:
   url:
